@@ -1,0 +1,10 @@
+{
+  "name": "MSX Фильмы",
+  "version": "0.1.0",
+  "parameter": "menu:request:interaction:init@https://zooyanki.github.io/msx/app.html",
+  "welcome": "Каталог фильмов TMDB · диагностика TorrServer/Jackett",
+  "launcher": {
+    "icon": "local-movies",
+    "color": "msx-glass"
+  }
+}
