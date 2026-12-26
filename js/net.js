@@ -198,7 +198,7 @@ MSXApp.net = (function () {
     try {
       var xhr = new XMLHttpRequest();
       xhr.open("GET", url, true);
-      xhr.setRequestHeader("Range", "bytes=0-1");
+      xhr.setRequestHeader("Range", "bytes=0-0");
       xhr.timeout = ms;
       timer = setTimeout(function () {
         try {

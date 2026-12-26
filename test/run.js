@@ -254,14 +254,29 @@ test("tracker guard catches udp/http announce/tr%3D and extra magnet tracker", f
     { text: 'fetch("http://open.tracker.example/announce");', via: "http announce" },
     { text: 'https://tracker.example.com:443/announce?info_hash=1', via: "https tracker" },
     { text: 'magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Fbad.tracker.test%3A80', via: "tr%3D" },
-    { text: 'wss://tracker.openwebtorrent.com/announce', via: "wss" }
+    { text: 'wss://tracker.openwebtorrent.com/announce', via: "wss" },
+    /* (a) tracker-like host/path outside magnet, no announce/tr= */
+    { text: 'var leak = "http://bt.t-ru.org/ann?magnet";\n', via: "bt.t-ru /ann" },
+    { text: 'retracker: "http://retracker.local:80/ann"', via: "retracker /ann" },
+    /* (b) percent-encoded tracker URL without tr= (e.g. pasted into ui.js) */
+    { text: 'var note = "udp%3A%2F%2Fexplodie.org%3A6969";\n', via: "encoded udp without tr=" }
   ];
   cases.forEach(function (c) {
     r = trackerGuard.scanSource(c.text, { allowedHosts: allowed, magnetBlob: magnet });
     assert.ok(!r.ok, "expected fail for " + c.via + " got " + JSON.stringify(r));
   });
 
-  /* Exactly the allowed Sintel magnet must pass */
+  /* Encoded allowlisted host outside the magnet must still fail */
+  r = trackerGuard.scanSource(
+    '/* js/ui.js */ var bad = "udp%3A%2F%2Ftracker.opentrackr.org%3A1337";',
+    { allowedHosts: allowed, magnetBlob: magnet }
+  );
+  assert.ok(!r.ok, "encoded tracker outside magnet must fail");
+  assert.ok(r.hits.some(function (h) {
+    return h.host.indexOf("opentrackr") >= 0;
+  }), "expected opentrackr hit: " + JSON.stringify(r.hits));
+
+  /* Exactly the allowed Sintel magnet must pass (encoded form in source) */
   r = trackerGuard.scanSource('var M = "' + magnet + '";', {
     allowedHosts: allowed,
     magnetBlob: magnet

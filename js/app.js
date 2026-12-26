@@ -612,68 +612,106 @@
 
   function playCodecSample(id) {
     var sample = findSample(id);
-    var support;
-    var video;
-    var finished;
-    var timer;
     if (!sample) {
       warn("Тестовый ролик не найден");
       return;
     }
-    support = canPlaySample(sample);
-    if (!support.ok) {
-      warn("Кодек/контейнер не поддерживается этим устройством (canPlayType пустой). " +
-        "Сообщение MSX «source is not supported» — про кодек, не про сеть. " +
-        sample.title + " · " + sample.label);
-      return;
-    }
-    /* Soft network/codec probe before handing off to MSX player. */
-    if (typeof document === "undefined" || !document.createElement) {
-      TVXInteractionPlugin.executeAction("video:" + sample.url);
-      return;
-    }
-    finished = false;
-    try {
-      video = document.createElement("video");
-      video.preload = "metadata";
-      video.muted = true;
-      timer = setTimeout(function () {
-        if (finished) {
-          return;
-        }
-        finished = true;
-        warn("Таймаут загрузки теста. Возможна сетевая ошибка (не кодек).");
-      }, 8000);
-      video.onloadedmetadata = function () {
-        if (finished) {
-          return;
-        }
-        finished = true;
-        clearTimeout(timer);
-        TVXInteractionPlugin.executeAction("video:" + sample.url);
-      };
-      video.onerror = function () {
-        var code;
-        if (finished) {
-          return;
-        }
-        finished = true;
-        clearTimeout(timer);
-        code = video.error ? video.error.code : 0;
-        /* MEDIA_ERR_SRC_NOT_SUPPORTED = 4, MEDIA_ERR_NETWORK = 2 */
-        if (code === 4) {
-          warn("Кодек/контейнер не поддерживается (MEDIA_ERR_SRC_NOT_SUPPORTED). " +
-            "Это не сеть. " + sample.label);
-        } else if (code === 2) {
-          warn("Сетевая ошибка при загрузке ролика (MEDIA_ERR_NETWORK). Источник или CORS, не кодек.");
+    notify("Проверяю доступность файла…");
+    /*
+     * Chrome often reports MEDIA_ERR_SRC_NOT_SUPPORTED (4) for 404/network
+     * failures too. Reachability first; only then blame the codec.
+     */
+    net.probeUrl(sample.url, 8000, function (probe) {
+      var support = canPlaySample(sample);
+      var reachable = !!(probe && probe.ok && probe.error !== "cors-unknown");
+      var corsBlocked = !!(probe && probe.error === "cors-unknown");
+      var unreachable = !!(probe && !probe.ok);
+
+      if (unreachable) {
+        warn("Файл недоступен / сетевая ошибка (" +
+          (probe.error || probe.status || "?") +
+          "). Сообщение о кодеке сейчас ненадёжно — сначала проверьте URL.");
+        return;
+      }
+
+      if (!support.ok) {
+        if (reachable) {
+          warn("Кодек/контейнер не поддерживается (canPlayType пустой). " +
+            "Источник отвечает (" + (probe.status || "OK") + "). " +
+            sample.title + " · " + sample.label);
+        } else if (corsBlocked) {
+          warn("canPlayType пустой — вероятно, кодек не поддерживается. " +
+            "Доступность файла не проверена (CORS). Нельзя уверенно сказать, что это не сеть.");
         } else {
-          warn("Не удалось открыть ролик (код " + code + "). Проверьте сеть; если источник OK — возможно, кодек.");
+          warn("canPlayType пустой. Доступность источника неясна — возможны и кодек, и сеть.");
         }
-      };
-      video.src = sample.url;
-    } catch (e1) {
-      TVXInteractionPlugin.executeAction("video:" + sample.url);
-    }
+        return;
+      }
+
+      if (typeof document === "undefined" || !document.createElement) {
+        TVXInteractionPlugin.executeAction("video:" + sample.url);
+        return;
+      }
+
+      (function () {
+        var video;
+        var finished = false;
+        var timer;
+        try {
+          video = document.createElement("video");
+          video.preload = "metadata";
+          video.muted = true;
+          timer = setTimeout(function () {
+            if (finished) {
+              return;
+            }
+            finished = true;
+            warn("Таймаут загрузки метаданных. Файл недоступен / сетевая ошибка (или медленный ответ).");
+          }, 8000);
+          video.onloadedmetadata = function () {
+            if (finished) {
+              return;
+            }
+            finished = true;
+            clearTimeout(timer);
+            TVXInteractionPlugin.executeAction("video:" + sample.url);
+          };
+          video.onerror = function () {
+            var code;
+            if (finished) {
+              return;
+            }
+            finished = true;
+            clearTimeout(timer);
+            code = video.error ? video.error.code : 0;
+            /* MEDIA_ERR_SRC_NOT_SUPPORTED = 4, MEDIA_ERR_NETWORK = 2 */
+            if (code === 2) {
+              warn("Файл недоступен / сетевая ошибка (MEDIA_ERR_NETWORK).");
+              return;
+            }
+            if (code === 4) {
+              if (reachable) {
+                warn("Декодирование не удалось при доступном источнике " +
+                  "(MEDIA_ERR_SRC_NOT_SUPPORTED, canPlayType=" + (support.reason || "?") +
+                  "). Вероятно, кодек/контейнер. " + sample.label);
+              } else if (corsBlocked) {
+                warn("MEDIA_ERR_SRC_NOT_SUPPORTED: браузер отклонил источник. " +
+                  "Доступность не проверена (CORS) — возможны и сеть/404, и кодек. " +
+                  "Не утверждаем, что «это не сеть».");
+              } else {
+                warn("MEDIA_ERR_SRC_NOT_SUPPORTED при неясной доступности. " +
+                  "Проверьте сеть/URL; если файл открывается — тогда кодек.");
+              }
+              return;
+            }
+            warn("Не удалось открыть ролик (код " + code + "). Возможны сеть или кодек.");
+          };
+          video.src = sample.url;
+        } catch (e1) {
+          TVXInteractionPlugin.executeAction("video:" + sample.url);
+        }
+      })();
+    });
   }
 
   function MoviesHandler() {

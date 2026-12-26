@@ -3,25 +3,24 @@
 
 /**
  * Scan source text for BitTorrent tracker references.
+ * Percent-encoding is decoded before matching so `udp%3A%2F%2F…` is caught.
  * Only hosts listed in allowedHosts are tolerated, and only when the match
- * falls inside magnetBlob (the Sintel magnet string).
+ * falls inside magnetBlob (the Sintel magnet string, also decoded).
  */
 
-function decodeOnce(s) {
-  try {
-    return decodeURIComponent(String(s));
-  } catch (e) {
-    return String(s);
-  }
+function decodePercentLoose(s) {
+  return String(s).replace(/%([0-9A-Fa-f]{2})/g, function (_m, hex) {
+    return String.fromCharCode(parseInt(hex, 16));
+  });
 }
 
 function fullyDecode(s) {
   var prev = String(s);
-  var next = decodeOnce(prev);
+  var next = decodePercentLoose(prev);
   var i = 0;
-  while (next !== prev && i < 3) {
+  while (next !== prev && i < 4) {
     prev = next;
-    next = decodeOnce(prev);
+    next = decodePercentLoose(prev);
     i += 1;
   }
   return next;
@@ -29,11 +28,34 @@ function fullyDecode(s) {
 
 function hostFromTrackerUrl(raw) {
   var s = fullyDecode(raw).trim();
-  var m = s.match(/^(?:udp|http|https|wss):\/\/([^\/:?#\s]+)/i);
+  var m = s.match(/^(?:udp|http|https|wss):\/\/([^\/:?#\s&"']+)/i);
   if (!m) {
     return "";
   }
   return m[1].toLowerCase().replace(/\.$/, "");
+}
+
+/** Host/path heuristics for BitTorrent tracker endpoints (beyond /announce). */
+function looksLikeTracker(host, pathAndQuery) {
+  var h = String(host || "").toLowerCase();
+  var p = String(pathAndQuery || "").toLowerCase();
+  if (!h) {
+    return false;
+  }
+  if (/tracker|retracker|openwebtorrent|opentrackr|explodie|coppersurfer|leechers|publictracker|demonii|openbittorrent/i.test(h)) {
+    return true;
+  }
+  if (/^bt\./.test(h) || /(^|\.)t-ru\.org$/.test(h) || /(^|\.)rutracker\./.test(h)) {
+    return true;
+  }
+  if (/\/announce(?:[\/?#]|$)/.test(p)) {
+    return true;
+  }
+  /* Short /ann used by some public trackers (not /annual, /annotation). */
+  if (/\/ann(?:[\/?#]|$)/.test(p)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -51,14 +73,20 @@ function scanSource(text, opts) {
   var re;
   var m;
   var host;
+  var pathPart;
   var magnetStart;
   var inMagnet;
+  var scanText;
+  var magnetScan;
 
   for (i = 0; i < allowedHosts.length; i++) {
     allowed[String(allowedHosts[i]).toLowerCase()] = true;
   }
 
-  magnetStart = magnetBlob ? text.indexOf(magnetBlob) : -1;
+  /* Decode %XX so encoded udp/http tracker URLs become plain scheme:// forms. */
+  scanText = fullyDecode(text);
+  magnetScan = magnetBlob ? fullyDecode(magnetBlob) : "";
+  magnetStart = magnetScan ? scanText.indexOf(magnetScan) : -1;
 
   function addHit(h, via, index) {
     h = String(h || "").toLowerCase().replace(/\.$/, "");
@@ -67,46 +95,38 @@ function scanSource(text, opts) {
     }
     inMagnet = magnetStart >= 0 &&
       index >= magnetStart &&
-      index < magnetStart + magnetBlob.length;
+      index < magnetStart + magnetScan.length;
     if (inMagnet && allowed[h]) {
       return;
     }
     hits.push({ host: h, via: via, index: index, inMagnet: !!inMagnet });
   }
 
-  /* Any udp:// or wss:// URL (typical tracker schemes). */
-  re = /(?:udp|wss):\/\/([^\/:?#\s"'<>]+)/gi;
-  while ((m = re.exec(text))) {
+  /* Any udp:// or wss:// URL (typical tracker schemes), plain after decode. */
+  re = /(?:udp|wss):\/\/([^\/:?#\s"'<>&]+)/gi;
+  while ((m = re.exec(scanText))) {
     addHit(m[1].toLowerCase(), "udp-or-wss", m.index);
   }
 
-  /* http(s)://…tracker… or …/announce */
-  re = /https?:\/\/([^\/:?#\s"'<>]+)([^\s"'<>]*)/gi;
-  while ((m = re.exec(text))) {
+  /* http(s):// whose host or path looks like a tracker. */
+  re = /https?:\/\/([^\/:?#\s"'<>&]+)([^\s"'<>]*)/gi;
+  while ((m = re.exec(scanText))) {
     host = m[1].toLowerCase();
-    if (/tracker/i.test(host) || /\/announce(?:[\/?#]|$)/i.test(m[2] || "")) {
-      addHit(host, "http-tracker-or-announce", m.index);
+    pathPart = m[2] || "";
+    if (looksLikeTracker(host, pathPart)) {
+      addHit(host, "http-tracker-like", m.index);
     }
   }
 
-  /* Plain magnet tr= */
+  /* Plain magnet tr= (after decode, values are often already udp://…). */
   re = /[?&]tr=([^&"'<\s]+)/gi;
-  while ((m = re.exec(text))) {
+  while ((m = re.exec(scanText))) {
     host = hostFromTrackerUrl(m[1]);
+    if (!host && /^(?:udp|http|https|wss):\/\//i.test(m[1])) {
+      host = hostFromTrackerUrl(m[1]);
+    }
     if (host) {
       addHit(host, "tr=", m.index);
-    }
-  }
-
-  /* Encoded magnet tr%3D (and tr%3d) */
-  re = /tr%3[Dd]([^&"'<\s]+)/gi;
-  while ((m = re.exec(text))) {
-    host = hostFromTrackerUrl(m[1]);
-    if (!host) {
-      host = hostFromTrackerUrl(fullyDecode(m[1]));
-    }
-    if (host) {
-      addHit(host, "tr%3D", m.index);
     }
   }
 
@@ -128,9 +148,7 @@ function listSourceFiles(root, fs, path) {
   function walk(dir) {
     fs.readdirSync(dir).forEach(function (name) {
       if (name.charAt(0) === "." && name !== ".github") {
-        if (name !== ".github") {
-          return;
-        }
+        return;
       }
       if (skipDirs[name]) {
         return;
@@ -158,5 +176,6 @@ module.exports = {
   scanSource: scanSource,
   hostFromTrackerUrl: hostFromTrackerUrl,
   fullyDecode: fullyDecode,
+  looksLikeTracker: looksLikeTracker,
   listSourceFiles: listSourceFiles
 };
