@@ -1,0 +1,16 @@
+node_modules/
+npm-debug.log*
+.DS_Store
+*.log
+.idea/
+.vscode/
+dist/
+coverage/
+.env
+.env.*
+!.env.example
+*.local
+.cache/
+tmp/
+temp/
+artifacts/
