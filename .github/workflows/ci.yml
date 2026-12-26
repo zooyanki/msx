@@ -1,0 +1,20 @@
+name: CI
+
+on:
+  push:
+    branches: [main, "cursor/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install devDependencies (acorn for ES5 parse)
+        run: npm ci
+      - name: Validate JSON, ES5 guardrails, unit tests
+        run: npm run check

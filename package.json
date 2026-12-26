@@ -1,0 +1,19 @@
+{
+  "name": "msx-movies",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Media Station X app: TMDB catalog, diagnostics, TorrServer/Jackett settings",
+  "scripts": {
+    "test": "node test/run.js",
+    "lint:json": "node test/validate-json.js",
+    "lint:es5": "node test/check-es5.js",
+    "check": "npm run lint:json && npm run lint:es5 && npm test",
+    "serve": "npx --yes http-server . -p 8080 --cors -c-1"
+  },
+  "devDependencies": {
+    "acorn": "^8.14.1"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
