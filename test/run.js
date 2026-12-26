@@ -53,9 +53,21 @@ test("joinUrl strips slashes", function () {
   assert.strictEqual(util.joinUrl("http://a/b", "c"), "http://a/b/c");
 });
 
-test("ensureHttpUrl adds scheme", function () {
-  assert.strictEqual(util.ensureHttpUrl("192.168.1.5:8090"), "http://192.168.1.5:8090");
-  assert.strictEqual(util.ensureHttpUrl("https://x:1/"), "https://x:1");
+test("validateHttpUrl rejects garbage", function () {
+  assert.strictEqual(util.validateHttpUrl("192.168.1.5:8090").ok, true);
+  assert.strictEqual(util.validateHttpUrl("192.168.1.5:8090").url, "http://192.168.1.5:8090");
+  assert.strictEqual(util.validateHttpUrl("https://example.com/").ok, true);
+  assert.strictEqual(util.validateHttpUrl("http://").ok, false);
+  assert.strictEqual(util.validateHttpUrl("http:").ok, false);
+  assert.strictEqual(util.validateHttpUrl("not a url").ok, false);
+  assert.strictEqual(util.validateHttpUrl("ftp://x").ok, false);
+  assert.strictEqual(util.ensureHttpUrl("http://"), "");
+  assert.strictEqual(util.ensureHttpUrl("https://nas:1/"), "https://nas:1");
+});
+
+test("classifyNetworkError maps 401 to TMDB key", function () {
+  var hint = util.classifyNetworkError("HTTP 401", false, "https://api.themoviedb.org/3");
+  assert.ok(hint.indexOf("Неверный ключ TMDB") === 0);
 });
 
 test("maskSecret", function () {
@@ -123,15 +135,22 @@ test("tmdb map detail", function () {
   assert.ok(d.poster.indexOf("/w500/p.jpg") >= 0);
 });
 
-test("keyboard typing", function () {
+test("keyboard typing keeps focus id and supports shift", function () {
   keyboard.begin({ field: "tmdbKey", title: "Key", value: "", secret: true });
-  assert.strictEqual(keyboard.applyKey("a"), "edit");
-  assert.strictEqual(keyboard.applyKey("b"), "edit");
-  assert.strictEqual(keyboard.getState().value, "ab");
-  assert.strictEqual(keyboard.applyKey("bs"), "edit");
+  assert.strictEqual(keyboard.applyKey("char:a"), "edit");
   assert.strictEqual(keyboard.getState().value, "a");
-  assert.strictEqual(keyboard.applyKey("ru"), "layout");
-  assert.strictEqual(keyboard.getState().layout, "ru");
+  assert.ok(keyboard.getState().focusId.indexOf("kbd-char-") === 0);
+  assert.strictEqual(keyboard.applyKey("shift"), "layout");
+  assert.strictEqual(keyboard.applyKey("char:b"), "edit");
+  assert.strictEqual(keyboard.getState().value, "aB");
+  assert.strictEqual(keyboard.getState().shift, false);
+  assert.strictEqual(keyboard.applyKey("caps"), "layout");
+  assert.strictEqual(keyboard.applyKey("char:c"), "edit");
+  assert.strictEqual(keyboard.getState().value, "aBC");
+  var content = keyboard.buildContent();
+  var focused = content.pages[0].items.filter(function (it) { return it.focus; });
+  assert.strictEqual(focused.length, 1);
+  assert.strictEqual(focused[0].id, keyboard.getState().focusId);
   assert.strictEqual(keyboard.applyKey("ok"), "ok");
 });
 
@@ -142,20 +161,51 @@ test("jackett caps url", function () {
   assert.ok(url.indexOf("t=caps") >= 0);
 });
 
-test("no tracker URLs hardcoded in js", function () {
+test("no tracker URLs hardcoded except Sintel test magnet", function () {
   var dir = path.join(root, "js");
   var banned = ["rutracker", "rutor", "kinozal", "nnm-club", "lostfilm", "torrents.ru"];
+  var allowed = sandbox.MSXApp.SINTEL_MAGNET_ALLOWED_TRACKERS || [];
+  var announceRe = /(?:udp|http|https|wss):\/\/([a-z0-9._-]+)(?::\d+)?\/announce/gi;
+  var trRe = /[?&]tr=([^&]+)/gi;
   fs.readdirSync(dir).forEach(function (f) {
     if (!/\.js$/.test(f)) return;
-    var text = fs.readFileSync(path.join(dir, f), "utf8").toLowerCase();
+    var text = fs.readFileSync(path.join(dir, f), "utf8");
+    var lower = text.toLowerCase();
     banned.forEach(function (b) {
-      assert.ok(text.indexOf(b) < 0, f + " contains " + b);
+      assert.ok(lower.indexOf(b) < 0, f + " contains " + b);
     });
+    if (f === "config.js") {
+      allowed.forEach(function (host) {
+        assert.ok(lower.indexOf(host.toLowerCase()) >= 0, "Sintel magnet missing " + host);
+      });
+      return;
+    }
+    var m;
+    announceRe.lastIndex = 0;
+    while ((m = announceRe.exec(text))) {
+      assert.fail(f + " has tracker announce host " + m[1]);
+    }
+    trRe.lastIndex = 0;
+    while ((m = trRe.exec(text))) {
+      assert.fail(f + " has magnet tr= tracker param");
+    }
   });
 });
 
-test("ui builders produce menu and settings", function () {
+test("welcome text uses explicit line breaks", function () {
   loadScript("js/ui.js");
+  var welcome = sandbox.MSXApp.ui.welcomeContent();
+  var text = welcome.pages[0].items[0].text;
+  assert.ok(typeof text === "string");
+  assert.ok(text.indexOf("{br}") >= 0);
+  assert.ok(text.indexOf("themoviedb.org.{br}") >= 0);
+  assert.ok(text.indexOf("themoviedb.org.Ключ") < 0);
+});
+
+test("ui builders produce menu and settings with language", function () {
+  if (!sandbox.MSXApp.ui) {
+    loadScript("js/ui.js");
+  }
   var ui = sandbox.MSXApp.ui;
   var menu = ui.mainMenu(false);
   assert.ok(menu.menu.length >= 5);
@@ -164,11 +214,16 @@ test("ui builders produce menu and settings", function () {
     tmdbKey: "abcd1234",
     tmdbApi: "https://api.themoviedb.org/3",
     tmdbImg: "https://image.tmdb.org/t/p",
+    tmdbLang: "ru-RU",
     tsUrl: "http://192.168.1.10:8090",
     jackettUrl: "http://192.168.1.10:9117",
     jackettKey: ""
   });
   assert.ok(settings.pages[0].items.length >= 6);
+  var langRow = settings.pages[0].items.filter(function (it) {
+    return it.label === "Язык TMDB";
+  });
+  assert.strictEqual(langRow.length, 1);
   var kbd = keyboard.buildContent();
   assert.ok(kbd.pages && kbd.pages[0].items.length > 10);
   assert.ok(settings.pages.length >= 2);

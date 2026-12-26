@@ -7,6 +7,7 @@ MSXApp.jackett = (function () {
   "use strict";
 
   var u = MSXApp.util;
+  var LAN_TIMEOUT_MS = 9000;
 
   function capsUrl(base, apiKey) {
     return u.joinUrl(base, "/api/v2.0/indexers/all/results/torznab/api") +
@@ -29,10 +30,11 @@ MSXApp.jackett = (function () {
         return;
       }
       ok("Jackett доступен (caps OK). Не забудьте Allow CORS.");
-    }, fail);
+    }, fail, LAN_TIMEOUT_MS);
   }
 
   return {
+    LAN_TIMEOUT_MS: LAN_TIMEOUT_MS,
     capsUrl: capsUrl,
     checkCaps: checkCaps
   };

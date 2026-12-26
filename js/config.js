@@ -26,46 +26,54 @@ MSXApp.DEFAULTS = {
   tsSave: false
 };
 
-/* Freely licensed samples for codec / player checks (public URLs). */
+/*
+ * Freely licensed codec samples. Each URL was verified with a Range request
+ * (HTTP 206/200 + video/* content-type). Prefer short clips for TV checks.
+ */
 MSXApp.TEST_VIDEOS = [
   {
-    id: "bbb-h264-aac",
+    id: "bbb-h264",
     title: "Big Buck Bunny",
     label: "MP4 · H.264 · AAC",
-    note: "Контейнер MP4, видео H.264, звук AAC — базовый сценарий для VIDAA.",
-    url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"
+    note: "Базовый сценарий для VIDAA (короткий клип).",
+    url: "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h264/720/Big_Buck_Bunny_720_10s_1MB.mp4"
   },
   {
     id: "sintel-trailer",
     title: "Sintel (трейлер)",
     label: "MP4 · H.264 · AAC",
-    note: "Короткий трейлер Blender Foundation.",
-    url: "https://download.blender.org/durian/trailer/sintel_trailer-480p.mp4"
+    note: "Трейлер Blender Foundation (W3C).",
+    url: "https://media.w3.org/2010/05/sintel/trailer.mp4"
   },
   {
-    id: "elephants-dream",
-    title: "Elephants Dream",
-    label: "MP4 · H.264 · AAC",
-    note: "Ещё один открытый фильм Blender (полный).",
-    url: "https://commondatastorage.googleapis.com/gtv-videos-bucket/sample/ElephantsDream.mp4"
+    id: "bbb-mkv",
+    title: "Big Buck Bunny (MKV)",
+    label: "MKV · H.264",
+    note: "Проверка контейнера Matroska. Если чёрный экран — MKV не поддержан.",
+    url: "https://test-videos.co.uk/vids/bigbuckbunny/mkv/720/Big_Buck_Bunny_720_10s_1MB.mkv"
   },
   {
     id: "bbb-h265",
     title: "Big Buck Bunny (HEVC)",
-    label: "MP4 · H.265/HEVC · AAC",
-    note: "Проверка поддержки HEVC. Если чёрный экран — кодек недоступен.",
+    label: "MP4 · H.265/HEVC",
+    note: "Проверка HEVC. Если чёрный экран — кодек недоступен.",
     url: "https://test-videos.co.uk/vids/bigbuckbunny/mp4/h265/720/Big_Buck_Bunny_720_10s_1MB.mp4"
   },
   {
-    id: "tears-webm",
-    title: "Tears of Steel (WebM)",
+    id: "sintel-webm",
+    title: "Sintel (WebM)",
     label: "WebM · VP8/VP9",
     note: "Альтернативный контейнер; на ТВ часто не играет.",
-    url: "https://upload.wikimedia.org/wikipedia/commons/transcoded/8/87/Elephants_Dream_%282006%29.webm/Elephants_Dream_%282006%29.webm.480p.vp9.webm"
+    url: "https://media.w3.org/2010/05/sintel/trailer.webm"
   }
 ];
 
-/* Sintel (Blender) — free Creative Commons film, magnet for TorrServer path. */
+/*
+ * Sintel (Blender Foundation, CC) magnet for TorrServer diagnostics ONLY.
+ * Public BitTorrent announce URLs below are an accepted exception for this
+ * freely licensed test film so peers can be found without Jackett. Do NOT
+ * add other tracker announce URLs elsewhere in the app.
+ */
 MSXApp.SINTEL_MAGNET =
   "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10" +
   "&dn=Sintel" +
@@ -74,6 +82,13 @@ MSXApp.SINTEL_MAGNET =
   "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337" +
   "&tr=wss%3A%2F%2Ftracker.openwebtorrent.com" +
   "&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel-1024-surround.mp4";
+
+MSXApp.SINTEL_MAGNET_ALLOWED_TRACKERS = [
+  "explodie.org",
+  "tracker.coppersurfer.tk",
+  "tracker.opentrackr.org",
+  "tracker.openwebtorrent.com"
+];
 
 MSXApp.SINTEL_TITLE = "Sintel (TorrServer)";
 

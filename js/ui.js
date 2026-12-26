@@ -70,7 +70,7 @@ MSXApp.ui = (function () {
             "Для каталога фильмов введите API Key (v3) с themoviedb.org.",
             "Ключ хранится только на этом устройстве.",
             "Базовый URL API можно сменить в настройках (прокси)."
-          ]
+          ].join("{br}")
         }, {
           type: "button",
           layout: "0,3,4,1",
@@ -254,6 +254,40 @@ MSXApp.ui = (function () {
     };
   }
 
+  function langLabel(code) {
+    var map = {
+      "ru-RU": "ru-RU · русский",
+      "en-US": "en-US · English",
+      "uk-UA": "uk-UA · українська",
+      "de-DE": "de-DE · Deutsch"
+    };
+    return map[code] || code;
+  }
+
+  function languagePanel(current) {
+    var langs = ["ru-RU", "en-US", "uk-UA", "de-DE"];
+    var items = [];
+    var i;
+    for (i = 0; i < langs.length; i++) {
+      items.push({
+        label: langLabel(langs[i]),
+        extensionIcon: langs[i] === current ? "check" : "blank",
+        focus: langs[i] === current,
+        action: "[back|interaction:commit]",
+        data: { action: "settings:lang:" + langs[i] }
+      });
+    }
+    return {
+      headline: "Язык TMDB",
+      template: {
+        type: "control",
+        layout: "0,0,8,1",
+        enumerate: false
+      },
+      items: items
+    };
+  }
+
   function settingsContent(cfg) {
     function row(y, icon, label, value, editAction) {
       return {
@@ -278,29 +312,38 @@ MSXApp.ui = (function () {
           row(0, "vpn-key", "Ключ TMDB (v3)", u.maskSecret(cfg.tmdbKey), "settings:edit:tmdbKey"),
           row(1, "link", "TMDB API base", cfg.tmdbApi, "settings:edit:tmdbApi"),
           row(2, "image", "TMDB image base", cfg.tmdbImg, "settings:edit:tmdbImg"),
-          row(3, "dns", "TorrServer", cfg.tsUrl, "settings:edit:tsUrl"),
-          row(4, "router", "Jackett URL", cfg.jackettUrl, "settings:edit:jackettUrl"),
-          row(5, "vpn-key", "Jackett API key", u.maskSecret(cfg.jackettKey), "settings:edit:jackettKey")
+          {
+            type: "control",
+            layout: "0,3,8,1",
+            icon: "translate",
+            label: "Язык TMDB",
+            extensionLabel: langLabel(cfg.tmdbLang || "ru-RU"),
+            action: "panel:data",
+            data: languagePanel(cfg.tmdbLang || "ru-RU")
+          },
+          row(4, "dns", "TorrServer", cfg.tsUrl, "settings:edit:tsUrl"),
+          row(5, "router", "Jackett URL", cfg.jackettUrl, "settings:edit:jackettUrl")
         ]
       }, {
-        headline: "Действия",
+        headline: "Ключи и действия",
         items: [
+          row(0, "vpn-key", "Jackett API key", u.maskSecret(cfg.jackettKey), "settings:edit:jackettKey"),
           {
             type: "button",
-            layout: "0,0,4,1",
+            layout: "0,2,4,1",
             label: "{ico:fact-check} Проверить",
             action: "content:request:interaction:settings:check"
           },
           {
             type: "button",
-            layout: "4,0,4,1",
+            layout: "4,2,4,1",
             label: "{ico:delete} Сбросить",
             action: "interaction:commit",
             data: { action: "settings:reset" }
           },
           {
             type: "button",
-            layout: "0,1,8,1",
+            layout: "0,3,8,1",
             label: "{ico:healing} Диагностика",
             action: "content:request:interaction:diag"
           }
@@ -435,20 +478,37 @@ MSXApp.ui = (function () {
     };
   }
 
-  function codecList() {
+  function codecList(probeMap) {
     var items = [];
     var i;
     var v;
+    var probe;
     var samples = MSXApp.TEST_VIDEOS;
+    var status;
+    probeMap = probeMap || {};
     for (i = 0; i < samples.length && i < 5; i++) {
       v = samples[i];
+      probe = probeMap[v.id];
+      if (!probe) {
+        status = "проверка…";
+      } else if (probe.ok && probe.error === "cors-unknown") {
+        status = "источник не проверен (можно пробовать)";
+      } else if (probe.ok) {
+        status = "источник OK";
+      } else {
+        status = "источник недоступен";
+      }
       items.push({
         type: "control",
         layout: "0," + i + ",12,1",
-        icon: "play-arrow",
+        icon: (!probe) ? "hourglass-empty" : (probe.ok ? "play-arrow" : "error"),
         label: v.title,
-        extensionLabel: v.label,
-        action: "video:" + v.url,
+        extensionLabel: v.label + " · " + status,
+        enable: !(probe && !probe.ok),
+        action: (probe && !probe.ok)
+          ? ("info:Источник недоступен (" + (probe.error || probe.status || "?") +
+            "). Это не ошибка кодека — ролик не скачался.")
+          : ("video:" + v.url),
         playerLabel: v.title + " · " + v.label
       });
     }
@@ -458,6 +518,7 @@ MSXApp.ui = (function () {
       important: true,
       type: "pages",
       headline: "Тест кодеков (прямые URL)",
+      extension: "с проверкой источника",
       pages: [{
         items: items.concat([{
           type: "button",

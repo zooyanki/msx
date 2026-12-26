@@ -57,18 +57,100 @@ MSXApp.util = (function () {
     return base + path;
   }
 
-  function ensureHttpUrl(raw, defaultPort) {
+  /**
+   * Strict http(s) URL validation for settings.
+   * Does NOT silently invent hosts from garbage input.
+   */
+  function validateHttpUrl(raw) {
     var u = trim(str(raw));
+    var m;
+    var host;
+    var port;
+    var scheme;
+
     if (!u) {
-      return "";
+      return { ok: false, error: "Адрес пуст. Пример: http://192.168.1.10:8090" };
+    }
+    if (/\s/.test(u)) {
+      return { ok: false, error: "В адресе не должно быть пробелов." };
+    }
+    if (/^ftp:\/\//i.test(u)) {
+      return { ok: false, error: "Нужен http:// или https://, не ftp://" };
+    }
+    if (/^[a-z][a-z0-9+.-]*:/i.test(u) && !/^https?:\/\//i.test(u)) {
+      return { ok: false, error: "Разрешены только схемы http:// и https://" };
+    }
+    if (/^https?:$/i.test(u) || /^https?:\/$/i.test(u) || /^https?:\/\/$/i.test(u)) {
+      return { ok: false, error: "Укажите хост. Пример: http://192.168.1.10:8090" };
     }
     if (!/^https?:\/\//i.test(u)) {
       u = "http://" + u;
     }
-    /* Strip trailing slash for consistency. */
-    u = u.replace(/\/+$/, "");
-    /* If only host without port and default given, keep as-is (user may omit). */
-    return u;
+
+    m = u.match(/^(https?):\/\/([^\/?#:]+)(?::(\d+))?(\/[^?#]*)?(?:\?[^#]*)?(?:#.*)?$/i);
+    if (!m) {
+      return { ok: false, error: "Некорректный URL. Пример: http://192.168.1.10:8090" };
+    }
+
+    scheme = m[1].toLowerCase();
+    host = m[2];
+    port = m[3];
+
+    if (!host) {
+      return { ok: false, error: "Не указан хост в URL." };
+    }
+    if (host.indexOf("@") >= 0) {
+      return { ok: false, error: "URL с логином/паролем не поддерживается." };
+    }
+    if (port && (!/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535)) {
+      return { ok: false, error: "Некорректный порт (1–65535)." };
+    }
+
+    if (!isValidHost(host)) {
+      return { ok: false, error: "Некорректный хост. Пример: 192.168.1.10 или example.com" };
+    }
+
+    u = scheme + "://" + host + (port ? (":" + port) : "");
+    if (m[4] && m[4] !== "/") {
+      u += m[4].replace(/\/+$/, "");
+    }
+    return { ok: true, url: u };
+  }
+
+  function isValidHost(host) {
+    var parts;
+    var i;
+    var n;
+    host = str(host).toLowerCase();
+    if (host === "localhost") {
+      return true;
+    }
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) {
+      parts = host.split(".");
+      for (i = 0; i < parts.length; i++) {
+        n = Number(parts[i]);
+        if (n > 255) {
+          return false;
+        }
+      }
+      return true;
+    }
+    /* hostname: labels with letters/digits/hyphen, at least one dot OR single label */
+    if (!/^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$/i.test(host)) {
+      return false;
+    }
+    /* reject single nonsense words without a TLD when they look like prose */
+    if (host.indexOf(".") < 0 && !/^(localhost|torrserver|jackett)$/i.test(host)) {
+      /* allow single-label LAN names like "nas" or "pc" */
+      return /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i.test(host) && host.length <= 63;
+    }
+    return true;
+  }
+
+  /** @deprecated use validateHttpUrl; kept for callers that only need a best-effort normalize */
+  function ensureHttpUrl(raw) {
+    var res = validateHttpUrl(raw);
+    return res.ok ? res.url : "";
   }
 
   function encodeQuery(params) {
@@ -119,6 +201,13 @@ MSXApp.util = (function () {
     var target = str(targetUrl).toLowerCase();
     var hints = [];
 
+    if (msg.indexOf("401") >= 0 || msg.indexOf("unauthorized") >= 0 || msg.indexOf("invalid api key") >= 0) {
+      return "Неверный ключ TMDB (или нет доступа к API).";
+    }
+    if (msg.indexOf("timeout") >= 0 || msg.indexOf("таймаут") >= 0) {
+      hints.push(str(message));
+      return hints.join(" ");
+    }
     if (secureContext && /^http:\/\//.test(target) && target.indexOf("127.0.0.1") < 0 && target.indexOf("localhost") < 0) {
       hints.push("Mixed content: MSX открыт по HTTPS, а сервис по HTTP. Откройте http://msx.benzac.de (без s).");
     }
@@ -215,6 +304,7 @@ MSXApp.util = (function () {
     truncate: truncate,
     maskSecret: maskSecret,
     joinUrl: joinUrl,
+    validateHttpUrl: validateHttpUrl,
     ensureHttpUrl: ensureHttpUrl,
     encodeQuery: encodeQuery,
     yearFromDate: yearFromDate,

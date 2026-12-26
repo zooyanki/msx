@@ -7,13 +7,10 @@ MSXApp.torrserver = (function () {
   "use strict";
 
   var u = MSXApp.util;
-  var net = null;
+  var LAN_TIMEOUT_MS = 9000;
 
   function api() {
-    if (!net) {
-      net = MSXApp.net;
-    }
-    return net;
+    return MSXApp.net;
   }
 
   function echoUrl(base) {
@@ -27,10 +24,10 @@ MSXApp.torrserver = (function () {
   function checkEcho(base, ok, fail) {
     api().get(echoUrl(base), function (data) {
       ok(u.trim(api().asText(data)));
-    }, fail);
+    }, fail, LAN_TIMEOUT_MS);
   }
 
-  function addMagnet(base, magnet, title, poster, save, ok, fail) {
+  function addMagnet(base, magnet, title, poster, save, ok, fail, timeoutMs) {
     api().postJson(torrentsUrl(base), {
       action: "add",
       link: magnet,
@@ -43,10 +40,10 @@ MSXApp.torrserver = (function () {
       } catch (e) {
         fail("Не удалось разобрать ответ TorrServer: " + u.str(e && e.message), u.str(e && e.message));
       }
-    }, fail);
+    }, fail, timeoutMs || LAN_TIMEOUT_MS);
   }
 
-  function getTorrent(base, hash, ok, fail) {
+  function getTorrent(base, hash, ok, fail, timeoutMs) {
     api().postJson(torrentsUrl(base), {
       action: "get",
       hash: hash
@@ -56,24 +53,31 @@ MSXApp.torrserver = (function () {
       } catch (e) {
         fail("Не удалось разобрать статус торрента", u.str(e && e.message));
       }
-    }, fail);
+    }, fail, timeoutMs || LAN_TIMEOUT_MS);
   }
 
-  function waitFiles(base, hash, attempts, delayMs, ok, fail) {
-    var left = attempts || 20;
+  function waitFiles(base, hash, deadlineMs, ok, fail) {
+    var started = new Date().getTime();
+    var delayMs = 1500;
     var step = function () {
+      if (new Date().getTime() - started > deadlineMs) {
+        fail("Таймаут: TorrServer не отдал список файлов за " +
+          Math.round(deadlineMs / 1000) + " с. Проверьте пиры и магнет.", "timeout");
+        return;
+      }
       getTorrent(base, hash, function (st) {
         if (st && st.file_stats && st.file_stats.length) {
           ok(st);
           return;
         }
-        left -= 1;
-        if (left <= 0) {
-          fail("Таймаут: TorrServer не отдал список файлов. Проверьте пиры и магнет.", "timeout");
+        setTimeout(step, delayMs);
+      }, function (hint, raw) {
+        if (raw === "timeout" && new Date().getTime() - started < deadlineMs) {
+          setTimeout(step, delayMs);
           return;
         }
-        setTimeout(step, delayMs || 1500);
-      }, fail);
+        fail(hint, raw);
+      }, Math.min(LAN_TIMEOUT_MS, Math.max(2000, deadlineMs - (new Date().getTime() - started))));
     };
     step();
   }
@@ -91,6 +95,7 @@ MSXApp.torrserver = (function () {
   }
 
   return {
+    LAN_TIMEOUT_MS: LAN_TIMEOUT_MS,
     echoUrl: echoUrl,
     checkEcho: checkEcho,
     addMagnet: addMagnet,
@@ -99,10 +104,3 @@ MSXApp.torrserver = (function () {
     buildSintelPlay: buildSintelPlay
   };
 })();
-
-if (typeof module !== "undefined" && module.exports) {
-  module.exports = {
-    echoUrl: MSXApp.torrserver.echoUrl,
-    utilPick: true
-  };
-}

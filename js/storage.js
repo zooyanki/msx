@@ -49,47 +49,69 @@ MSXApp.settings = (function () {
     store().remove(key);
   }
 
+  function readUrl(key, fallback) {
+    var raw = get(key, fallback) || fallback;
+    var validated = u.validateHttpUrl(raw);
+    return validated.ok ? validated.url : fallback;
+  }
+
   function getAll() {
     return {
       tmdbKey: get(KEYS.TMDB_KEY, ""),
-      tmdbApi: get(KEYS.TMDB_API, DEFAULTS.tmdbApi) || DEFAULTS.tmdbApi,
-      tmdbImg: get(KEYS.TMDB_IMG, DEFAULTS.tmdbImg) || DEFAULTS.tmdbImg,
+      tmdbApi: readUrl(KEYS.TMDB_API, DEFAULTS.tmdbApi),
+      tmdbImg: readUrl(KEYS.TMDB_IMG, DEFAULTS.tmdbImg),
       tmdbLang: get(KEYS.TMDB_LANG, DEFAULTS.tmdbLang) || DEFAULTS.tmdbLang,
-      tsUrl: u.ensureHttpUrl(get(KEYS.TS_URL, DEFAULTS.tsUrl) || DEFAULTS.tsUrl),
-      jackettUrl: u.ensureHttpUrl(get(KEYS.JACKETT_URL, DEFAULTS.jackettUrl) || DEFAULTS.jackettUrl),
+      tsUrl: readUrl(KEYS.TS_URL, DEFAULTS.tsUrl),
+      jackettUrl: readUrl(KEYS.JACKETT_URL, DEFAULTS.jackettUrl),
       jackettKey: get(KEYS.JACKETT_KEY, ""),
       tsSave: get(KEYS.TS_SAVE, "false") === "true"
     };
   }
 
   function setField(field, value) {
+    var validated;
     value = u.trim(u.str(value));
     switch (field) {
       case "tmdbKey":
         set(KEYS.TMDB_KEY, value);
-        break;
+        return { ok: true };
       case "tmdbApi":
-        set(KEYS.TMDB_API, u.ensureHttpUrl(value) || DEFAULTS.tmdbApi);
-        break;
+        validated = u.validateHttpUrl(value);
+        if (!validated.ok) {
+          return validated;
+        }
+        set(KEYS.TMDB_API, validated.url || DEFAULTS.tmdbApi);
+        return { ok: true, url: validated.url };
       case "tmdbImg":
-        set(KEYS.TMDB_IMG, u.ensureHttpUrl(value) || DEFAULTS.tmdbImg);
-        break;
+        validated = u.validateHttpUrl(value);
+        if (!validated.ok) {
+          return validated;
+        }
+        set(KEYS.TMDB_IMG, validated.url || DEFAULTS.tmdbImg);
+        return { ok: true, url: validated.url };
       case "tmdbLang":
         set(KEYS.TMDB_LANG, value || DEFAULTS.tmdbLang);
-        break;
+        return { ok: true };
       case "tsUrl":
-        set(KEYS.TS_URL, u.ensureHttpUrl(value));
-        break;
+        validated = u.validateHttpUrl(value);
+        if (!validated.ok) {
+          return validated;
+        }
+        set(KEYS.TS_URL, validated.url);
+        return { ok: true, url: validated.url };
       case "jackettUrl":
-        set(KEYS.JACKETT_URL, u.ensureHttpUrl(value));
-        break;
+        validated = u.validateHttpUrl(value);
+        if (!validated.ok) {
+          return validated;
+        }
+        set(KEYS.JACKETT_URL, validated.url);
+        return { ok: true, url: validated.url };
       case "jackettKey":
         set(KEYS.JACKETT_KEY, value);
-        break;
+        return { ok: true };
       default:
-        return false;
+        return { ok: false, error: "Неизвестное поле настроек" };
     }
-    return true;
   }
 
   function clearAll() {

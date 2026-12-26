@@ -10,6 +10,9 @@
     "check": "npm run lint:json && npm run lint:es5 && npm test",
     "serve": "npx --yes http-server . -p 8080 --cors -c-1"
   },
+  "devDependencies": {
+    "acorn": "^8.14.1"
+  },
   "engines": {
     "node": ">=18"
   }

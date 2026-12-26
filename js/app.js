@@ -91,29 +91,67 @@
 
   function finishKeyboard(action) {
     var st = kbd.getState();
+    var saved;
+    var cfg;
     if (action === "cancel") {
       TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
       return;
     }
     if (action === "ok") {
-      settings.setField(st.field, st.value);
-      notify("Сохранено");
-      if (st.field === "tmdbKey" && st.value) {
-        /* After first-run key entry, go to menu. */
-        TVXInteractionPlugin.executeAction("menu:request:interaction:init");
+      saved = settings.setField(st.field, st.value);
+      if (!saved || !saved.ok) {
+        warn((saved && saved.error) || "Некорректное значение");
+        showContent(kbd.buildContent());
         return;
       }
+      if (st.field === "tmdbKey") {
+        if (!st.value) {
+          notify("Ключ очищен");
+          TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
+          return;
+        }
+        cfg = settings.getAll();
+        notify("Проверяю ключ TMDB…");
+        net.get(tmdb.buildValidateUrl(cfg), function (raw) {
+          var data;
+          try {
+            data = tmdb.parseJson(typeof raw === "string" ? raw : net.asText(raw));
+          } catch (e1) {
+            data = null;
+          }
+          if (data && (data.status_code === 7 || data.status_code === 401)) {
+            settings.setField("tmdbKey", "");
+            warn("Неверный ключ TMDB");
+            showContent(kbd.buildContent());
+            return;
+          }
+          notify("Ключ TMDB сохранён");
+          TVXInteractionPlugin.executeAction("menu:request:interaction:init");
+        }, function (hint, raw) {
+          settings.setField("tmdbKey", "");
+          if (raw && String(raw).indexOf("401") >= 0) {
+            warn("Неверный ключ TMDB");
+          } else {
+            warn("Не удалось проверить ключ: " + u.truncate(hint, 120));
+          }
+          showContent(kbd.buildContent());
+        }, 10000);
+        return;
+      }
+      notify("Сохранено");
       TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
       return;
     }
-    /* layout / edit — refresh keyboard screen */
+    /* layout / edit — refresh keyboard but keep focus on the pressed key */
     showContent(kbd.buildContent());
   }
 
   function handleSettingsAction(action) {
+    var field;
+    var titles;
     if (action.indexOf("edit:") === 0) {
-      var field = action.substring(5);
-      var titles = {
+      field = action.substring(5);
+      titles = {
         tmdbKey: "Ключ TMDB (v3)",
         tmdbApi: "TMDB API base URL",
         tmdbImg: "TMDB image base URL",
@@ -123,6 +161,12 @@
       };
       editReturn = "settings";
       openKeyboard(field, titles[field] || field, field.indexOf("Key") >= 0 || field.indexOf("key") >= 0);
+      return;
+    }
+    if (action.indexOf("lang:") === 0) {
+      settings.setField("tmdbLang", action.substring(5));
+      notify("Язык TMDB: " + action.substring(5));
+      TVXInteractionPlugin.executeAction("reload:content");
       return;
     }
     if (action === "reset") {
@@ -232,6 +276,11 @@
     net.get(url, function (raw) {
       try {
         var data = tmdb.parseJson(typeof raw === "string" ? raw : net.asText(raw));
+        if (data.status_code === 7 || data.status_code === 401 ||
+            (data.status_message && String(data.status_message).toLowerCase().indexOf("invalid api key") >= 0)) {
+          callback(ui.errorContent("TMDB", "Неверный ключ TMDB"));
+          return;
+        }
         if (data.status_code || data.success === false) {
           callback(ui.errorContent("TMDB", data.status_message || "Ошибка API TMDB"));
           return;
@@ -240,10 +289,14 @@
       } catch (e) {
         callback(ui.errorContent("TMDB", "Не удалось разобрать ответ: " + u.str(e && e.message)));
       }
-    }, function (hint) {
-      callback(ui.errorContent("TMDB недоступен", hint +
+    }, function (hint, raw) {
+      var msg = hint;
+      if (raw && String(raw).indexOf("401") >= 0) {
+        msg = "Неверный ключ TMDB";
+      }
+      callback(ui.errorContent("TMDB недоступен", msg +
         " Если API заблокирован, укажите прокси в Настройках (TMDB API base)."));
-    });
+    }, 12000);
   }
 
   function loadMovie(id, callback) {
@@ -255,6 +308,10 @@
     net.get(tmdb.buildDetailUrl(cfg, id), function (raw) {
       try {
         var data = tmdb.parseJson(typeof raw === "string" ? raw : net.asText(raw));
+        if (data.status_code === 7 || data.status_code === 401) {
+          callback(ui.errorContent("Фильм", "Неверный ключ TMDB"));
+          return;
+        }
         if (data.status_code || data.success === false) {
           callback(ui.errorContent("Фильм", data.status_message || "Ошибка TMDB"));
           return;
@@ -263,14 +320,32 @@
       } catch (e) {
         callback(ui.errorContent("Фильм", u.str(e && e.message)));
       }
-    }, function (hint) {
-      callback(ui.errorContent("Фильм", hint));
-    });
+    }, function (hint, raw) {
+      callback(ui.errorContent("Фильм",
+        (raw && String(raw).indexOf("401") >= 0) ? "Неверный ключ TMDB" : hint));
+    }, 12000);
+  }
+
+  function serviceChecklist(kind) {
+    if (kind === "ts") {
+      return [
+        "1. TorrServer запущен на ПК?",
+        "2. IP верный, порт 8090?",
+        "3. MSX открыт по http:// (не https)?",
+        "4. Брандмауэр Windows разрешил доступ в частной сети?"
+      ];
+    }
+    return [
+      "1. Jackett запущен (:9117)?",
+      "2. Включён Allow CORS?",
+      "3. API key верный?",
+      "4. Jackett не шлёт Private-Network заголовок — браузер может блокировать."
+    ];
   }
 
   function runSettingsCheck(callback) {
     var cfg = settings.getAll();
-    var lines = ["{txt:msx-white:Проверка настроек}", ""];
+    var lines = ["Проверка настроек (таймаут ~9 с на сервис)", ""];
     var pending = 0;
     var done = function () {
       pending -= 1;
@@ -286,31 +361,32 @@
     pending = 3;
 
     if (!cfg.tmdbKey) {
-      lines.push("{txt:msx-red:TMDB:} ключ не задан");
+      lines.push("TMDB: ключ не задан");
       done();
     } else {
       net.get(tmdb.buildValidateUrl(cfg), function () {
-        lines.push("{txt:msx-green:TMDB:} OK");
+        lines.push("TMDB: OK");
         done();
-      }, function (hint) {
-        lines.push("{txt:msx-red:TMDB:} " + u.truncate(hint, 120));
+      }, function (hint, raw) {
+        lines.push("TMDB: " + u.truncate(
+          (raw && String(raw).indexOf("401") >= 0) ? "Неверный ключ TMDB" : hint, 120));
         done();
-      });
+      }, 9000);
     }
 
     ts.checkEcho(cfg.tsUrl, function (ver) {
-      lines.push("{txt:msx-green:TorrServer:} " + ver);
+      lines.push("TorrServer: " + ver);
       done();
     }, function (hint) {
-      lines.push("{txt:msx-red:TorrServer:} " + u.truncate(hint, 120));
+      lines.push("TorrServer: " + u.truncate(hint, 120));
       done();
     });
 
     jackett.checkCaps(cfg.jackettUrl, cfg.jackettKey, function (msg) {
-      lines.push("{txt:msx-green:Jackett:} " + msg);
+      lines.push("Jackett: " + msg);
       done();
     }, function (hint) {
-      lines.push("{txt:msx-red:Jackett:} " + u.truncate(hint, 120));
+      lines.push("Jackett: " + u.truncate(hint, 120));
       done();
     });
   }
@@ -318,28 +394,26 @@
   function diagTs(callback) {
     var cfg = settings.getAll();
     var lines = [
-      "{txt:msx-white:Проверка TorrServer}",
-      "{txt:msx-white-soft:URL:} " + cfg.tsUrl,
-      "{txt:msx-white-soft:Secure context:} " + (net.isSecure() ? "да" : "нет"),
+      "Проверка TorrServer",
+      "URL: " + cfg.tsUrl,
+      "Secure context: " + (net.isSecure() ? "да" : "нет"),
+      "Таймаут: ~9 с",
       ""
     ];
     ts.checkEcho(cfg.tsUrl, function (ver) {
-      lines.push("{txt:msx-green:УСПЕХ}");
-      lines.push("{txt:msx-white:Версия:} " + ver);
-      lines.push("{txt:msx-white-soft:CORS у TorrServer включён по умолчанию.}");
+      lines.push("УСПЕХ");
+      lines.push("Версия: " + ver);
+      lines.push("CORS у TorrServer включён по умолчанию.");
       callback(ui.diagResult("TorrServer", lines, [{
         label: "Sintel через TS",
         icon: "cloud-download",
         action: "content:request:interaction:diag:sintel"
       }]));
     }, function (hint) {
-      lines.push("{txt:msx-red:ОШИБКА}");
-      lines.push("{txt:msx-white:" + hint + "}");
+      lines.push("ОШИБКА");
+      lines.push(hint);
       lines.push("");
-      lines.push("{txt:msx-white-soft:1. TorrServer запущен на ПК?}");
-      lines.push("{txt:msx-white-soft:2. IP верный, порт 8090?}");
-      lines.push("{txt:msx-white-soft:3. MSX по http:// (не https)?}");
-      lines.push("{txt:msx-white-soft:4. Брандмауэр Windows разрешил доступ?}");
+      lines = lines.concat(serviceChecklist("ts"));
       callback(ui.diagResult("TorrServer", lines));
     });
   }
@@ -347,25 +421,23 @@
   function diagJackett(callback) {
     var cfg = settings.getAll();
     var lines = [
-      "{txt:msx-white:Проверка Jackett}",
-      "{txt:msx-white-soft:URL:} " + cfg.jackettUrl,
-      "{txt:msx-white-soft:Ключ:} " + u.maskSecret(cfg.jackettKey),
-      "{txt:msx-white-soft:Secure context:} " + (net.isSecure() ? "да" : "нет"),
+      "Проверка Jackett",
+      "URL: " + cfg.jackettUrl,
+      "Ключ: " + u.maskSecret(cfg.jackettKey),
+      "Secure context: " + (net.isSecure() ? "да" : "нет"),
+      "Таймаут: ~9 с",
       ""
     ];
     jackett.checkCaps(cfg.jackettUrl, cfg.jackettKey, function (msg) {
-      lines.push("{txt:msx-green:УСПЕХ}");
-      lines.push("{txt:msx-white:" + msg + "}");
-      lines.push("{txt:msx-white-soft:Поиск раздач — веха M2.}");
+      lines.push("УСПЕХ");
+      lines.push(msg);
+      lines.push("Поиск раздач — веха M2.");
       callback(ui.diagResult("Jackett", lines));
     }, function (hint) {
-      lines.push("{txt:msx-red:ОШИБКА}");
-      lines.push("{txt:msx-white:" + hint + "}");
+      lines.push("ОШИБКА");
+      lines.push(hint);
       lines.push("");
-      lines.push("{txt:msx-white-soft:1. Jackett запущен (:9117)?}");
-      lines.push("{txt:msx-white-soft:2. Включён Allow CORS?}");
-      lines.push("{txt:msx-white-soft:3. API key верный?}");
-      lines.push("{txt:msx-white-soft:4. Jackett не шлёт Private-Network заголовок — браузер может блокировать.}");
+      lines = lines.concat(serviceChecklist("jackett"));
       callback(ui.diagResult("Jackett", lines));
     });
   }
@@ -373,55 +445,105 @@
   function diagSintel(callback) {
     var cfg = settings.getAll();
     var lines = [
-      "{txt:msx-white:Sintel через TorrServer}",
-      "{txt:msx-white-soft:Добавляем магнет свободного фильма Blender…}",
+      "Sintel через TorrServer",
+      "Добавляем магнет свободного фильма Blender…",
+      "Общий лимит ~30 с.",
       ""
     ];
+    var started = new Date().getTime();
+    var finished = false;
+    var overallTimer;
+    var failAll = function (hint) {
+      if (finished) {
+        return;
+      }
+      finished = true;
+      clearTimeout(overallTimer);
+      showContent(ui.diagResult("Sintel", [
+        "ОШИБКА",
+        hint,
+        "",
+        "Сначала проверьте TorrServer кнопкой в диагностике."
+      ].concat(serviceChecklist("ts"))));
+    };
+
     callback(ui.diagResult("Sintel", [
-      "{txt:msx-white:Подготовка…}",
-      "{txt:msx-white-soft:Запрос к TorrServer, ждите до ~30 с.}"
+      "Подготовка…",
+      "Запрос к TorrServer, лимит ~30 с."
     ]));
+
+    overallTimer = setTimeout(function () {
+      failAll("Таймаут 30 с: TorrServer недоступен или не отдал файлы торрента.");
+    }, 30000);
 
     ts.addMagnet(cfg.tsUrl, MSXApp.SINTEL_MAGNET, MSXApp.SINTEL_TITLE, "", false, function (st) {
       var hash = st && st.hash;
-      if (!hash) {
-        showContent(ui.diagResult("Sintel", [
-          "{txt:msx-red:Нет hash в ответе add}",
-          "{txt:msx-white-soft:" + u.truncate(JSON.stringify(st), 200) + "}"
-        ]));
+      var remain;
+      if (finished) {
         return;
       }
-      lines.push("{txt:msx-white:hash:} " + hash);
-      ts.waitFiles(cfg.tsUrl, hash, 18, 1500, function (ready) {
-        var play = ts.buildSintelPlay(cfg.tsUrl, ready);
-        if (!play) {
-          showContent(ui.diagResult("Sintel", lines.concat([
-            "{txt:msx-red:В раздаче нет видеофайла}"
-          ])));
+      if (!hash) {
+        failAll("Нет hash в ответе add: " + u.truncate(JSON.stringify(st), 160));
+        return;
+      }
+      lines.push("hash: " + hash);
+      remain = Math.max(3000, 30000 - (new Date().getTime() - started));
+      ts.waitFiles(cfg.tsUrl, hash, remain, function (ready) {
+        var play;
+        if (finished) {
           return;
         }
-        lines.push("{txt:msx-green:Файлы получены}");
-        lines.push("{txt:msx-white:Файл:} " + u.truncate(play.file.path || "", 80));
-        lines.push("{txt:msx-white:Размер:} " + u.formatBytes(play.file.length));
-        lines.push("{txt:msx-white-soft:Нажмите «Смотреть» — встроенный плеер MSX.}");
+        finished = true;
+        clearTimeout(overallTimer);
+        play = ts.buildSintelPlay(cfg.tsUrl, ready);
+        if (!play) {
+          showContent(ui.diagResult("Sintel", lines.concat(["В раздаче нет видеофайла"])));
+          return;
+        }
+        lines.push("Файлы получены");
+        lines.push("Файл: " + u.truncate(play.file.path || "", 80));
+        lines.push("Размер: " + u.formatBytes(play.file.length));
+        lines.push("Нажмите «Смотреть» — встроенный плеер MSX.");
         showContent(ui.diagResult("Sintel", lines, [{
           label: "Смотреть",
           icon: "play-arrow",
           action: "video:" + play.url
         }]));
       }, function (hint) {
-        showContent(ui.diagResult("Sintel", lines.concat([
-          "{txt:msx-red:ОШИБКА}",
-          "{txt:msx-white:" + hint + "}"
-        ])));
+        failAll(hint);
       });
     }, function (hint) {
-      showContent(ui.diagResult("Sintel", [
-        "{txt:msx-red:Не удалось добавить магнет}",
-        "{txt:msx-white:" + hint + "}",
-        "{txt:msx-white-soft:Сначала проверьте TorrServer кнопкой в диагностике.}"
-      ]));
-    });
+      failAll("Не удалось добавить магнет: " + hint);
+    }, 9000);
+  }
+
+  function loadCodecs(callback) {
+    var samples = MSXApp.TEST_VIDEOS || [];
+    var probeMap = {};
+    var pending = samples.length;
+    var i;
+
+    callback(ui.codecList(probeMap));
+
+    if (!pending) {
+      return;
+    }
+
+    function maybeRefresh() {
+      pending -= 1;
+      if (pending <= 0) {
+        showContent(ui.codecList(probeMap));
+      }
+    }
+
+    for (i = 0; i < samples.length; i++) {
+      (function (sample) {
+        net.probeUrl(sample.url, 10000, function (result) {
+          probeMap[sample.id] = result;
+          maybeRefresh();
+        });
+      })(samples[i]);
+    }
   }
 
   function buildDiag(callback) {
@@ -542,7 +664,7 @@
           if (parts[2] === "summary") {
             callback(ui.codecSummary());
           } else {
-            callback(ui.codecList());
+            loadCodecs(callback);
           }
           return;
         }
