@@ -8,6 +8,16 @@ MSXApp.keyboard = (function () {
 
   var u = MSXApp.util;
 
+  /*
+   * MSX item `id` must be alphanumeric (hyphen/underscore ok). Do NOT use
+   * encodeURIComponent / Cyrillic / punctuation in ids — MSX drops those items
+   * and shows "ID is invalid".
+   */
+  function safeKeyId(ch) {
+    return "kbdu" + String(ch.charCodeAt(0));
+  }
+
+  /* Letters + URL-friendly symbols on EN; RU is letters only (symbols via 123/EN). */
   var LAYOUTS = {
     en: [
       "a", "b", "c", "d", "e", "f", "g",
@@ -21,8 +31,7 @@ MSXApp.keyboard = (function () {
       "ж", "з", "и", "й", "к", "л", "м",
       "н", "о", "п", "р", "с", "т", "у",
       "ф", "х", "ц", "ч", "ш", "щ", "ъ",
-      "ы", "ь", "э", "ю", "я", "-", "_",
-      ".", ":", "/", "@", "?", "=", "&"
+      "ы", "ь", "э", "ю", "я"
     ],
     num: [
       "1", "2", "3", "4", "5", "6", "7",
@@ -42,10 +51,11 @@ MSXApp.keyboard = (function () {
     maxLen: 256,
     shift: false,
     caps: false,
-    focusId: "kbd-ok"
+    focusId: "kbdok"
   };
 
   function begin(opts) {
+    var first;
     state.field = opts.field || "";
     state.title = opts.title || "Ввод";
     state.value = u.str(opts.value || "");
@@ -54,10 +64,8 @@ MSXApp.keyboard = (function () {
     state.maxLen = opts.maxLen || 256;
     state.shift = false;
     state.caps = false;
-    /* Start on a letter key so the remote doesn't land on «Готово». */
-    state.focusId = "kbd-char-" + encodeURIComponent(
-      state.layout === "num" ? "1" : (state.layout === "ru" ? "а" : "a")
-    );
+    first = (LAYOUTS[state.layout] || LAYOUTS.en)[0];
+    state.focusId = safeKeyId(first);
   }
 
   function getState() {
@@ -75,7 +83,7 @@ MSXApp.keyboard = (function () {
   }
 
   function setFocusId(id) {
-    state.focusId = id || "kbd-ok";
+    state.focusId = id || "kbdok";
   }
 
   function displayValue() {
@@ -109,44 +117,44 @@ MSXApp.keyboard = (function () {
     var ch;
     if (key === "bs") {
       state.value = state.value.substring(0, Math.max(0, state.value.length - 1));
-      state.focusId = "kbd-bs";
+      state.focusId = "kbdbs";
       return "edit";
     }
     if (key === "clear") {
       state.value = "";
-      state.focusId = "kbd-clear";
+      state.focusId = "kbdclear";
       return "edit";
     }
     if (key === "space") {
       if (state.value.length < state.maxLen) {
         state.value += " ";
       }
-      state.focusId = "kbd-space";
+      state.focusId = "kbdspace";
       return "edit";
     }
     if (key === "en" || key === "ru" || key === "num") {
       state.layout = key;
       state.shift = false;
-      state.focusId = "kbd-layout-" + key;
+      state.focusId = "kbdlay" + key;
       return "layout";
     }
     if (key === "shift") {
       state.shift = !state.shift;
-      state.focusId = "kbd-shift";
+      state.focusId = "kbdshift";
       return "layout";
     }
     if (key === "caps") {
       state.caps = !state.caps;
       state.shift = false;
-      state.focusId = "kbd-caps";
+      state.focusId = "kbdcaps";
       return "layout";
     }
     if (key === "ok") {
-      state.focusId = "kbd-ok";
+      state.focusId = "kbdok";
       return "ok";
     }
     if (key === "cancel") {
-      state.focusId = "kbd-cancel";
+      state.focusId = "kbdcancel";
       return "cancel";
     }
     if (key && key.indexOf("char:") === 0) {
@@ -157,16 +165,19 @@ MSXApp.keyboard = (function () {
           state.shift = false;
         }
       }
-      state.focusId = "kbd-char-" + encodeURIComponent(ch);
+      state.focusId = safeKeyId(ch);
       return "edit";
     }
-    /* Legacy single-char keys from physical mapping */
-    if (key && key.length <= 2 && state.value.length < state.maxLen) {
-      state.value += displayChar(key);
-      if (state.shift && !state.caps) {
-        state.shift = false;
+    /* Physical / legacy single-char */
+    if (key && key.length <= 2) {
+      ch = key.length === 1 ? key : key.charAt(0);
+      if (state.value.length < state.maxLen) {
+        state.value += displayChar(ch);
+        if (state.shift && !state.caps) {
+          state.shift = false;
+        }
       }
-      state.focusId = "kbd-char-" + encodeURIComponent(key.toLowerCase());
+      state.focusId = safeKeyId(ch.toLowerCase ? ch.toLowerCase() : ch);
       return "edit";
     }
     return "edit";
@@ -189,13 +200,14 @@ MSXApp.keyboard = (function () {
     var col;
     var row;
     var ch;
+    var id;
     var shown = displayValue();
     var layoutLabel = state.layout === "ru" ? "RU" : (state.layout === "num" ? "123" : "EN");
     var caseLabel = state.caps ? "CAPS" : (state.shift ? "SHIFT" : "abc");
-    var focusId = state.focusId || "kbd-ok";
+    var focusId = state.focusId || "kbdok";
 
     items.push({
-      id: "kbd-value",
+      id: "kbdvalue",
       type: "space",
       layout: "0,0,12,1",
       color: "msx-black-soft",
@@ -209,125 +221,125 @@ MSXApp.keyboard = (function () {
         break;
       }
       ch = baseKeys[i];
+      id = safeKeyId(ch);
       items.push({
-        id: "kbd-char-" + encodeURIComponent(ch),
+        id: id,
         type: "button",
         layout: col + "," + row + ",1,1",
         label: displayChar(ch),
         key: physicalKeyFor(ch),
-        focus: focusId === ("kbd-char-" + encodeURIComponent(ch)),
+        focus: focusId === id,
         action: "interaction:commit",
         data: { action: "kbd:key:char:" + ch }
       });
     }
 
-    /* Row 4: case / layout helpers */
     if (state.layout !== "num") {
       items.push({
-        id: "kbd-shift",
+        id: "kbdshift",
         type: "button",
         layout: "0,4,2,1",
         label: state.shift ? "{txt:msx-yellow:Shift}" : "Shift",
-        focus: focusId === "kbd-shift",
+        focus: focusId === "kbdshift",
         action: "interaction:commit",
         data: { action: "kbd:key:shift" }
       });
       items.push({
-        id: "kbd-caps",
+        id: "kbdcaps",
         type: "button",
         layout: "2,4,2,1",
         label: state.caps ? "{txt:msx-yellow:Caps}" : "Caps",
-        focus: focusId === "kbd-caps",
+        focus: focusId === "kbdcaps",
         action: "interaction:commit",
         data: { action: "kbd:key:caps" }
       });
     } else {
       items.push({
-        id: "kbd-shift",
+        id: "kbdnumpad",
         type: "space",
         layout: "0,4,4,1"
       });
     }
 
     items.push({
-      id: "kbd-layout-en",
+      id: "kbdlayen",
       type: "button",
       layout: "4,4,1,1",
       label: "EN",
-      focus: focusId === "kbd-layout-en",
+      focus: focusId === "kbdlayen",
       action: "interaction:commit",
       data: { action: "kbd:key:en" }
     });
     items.push({
-      id: "kbd-layout-ru",
+      id: "kbdlayru",
       type: "button",
       layout: "5,4,1,1",
       label: "RU",
-      focus: focusId === "kbd-layout-ru",
+      focus: focusId === "kbdlayru",
       action: "interaction:commit",
       data: { action: "kbd:key:ru" }
     });
     items.push({
-      id: "kbd-layout-num",
+      id: "kbdlaynum",
       type: "button",
       layout: "6,4,1,1",
       label: "123",
-      focus: focusId === "kbd-layout-num",
+      focus: focusId === "kbdlaynum",
       action: "interaction:commit",
       data: { action: "kbd:key:num" }
     });
     items.push({
-      id: "kbd-clear",
+      id: "kbdclear",
       type: "button",
       layout: "7,4,2,1",
       label: "{ico:clear} Очист.",
-      focus: focusId === "kbd-clear",
+      focus: focusId === "kbdclear",
       action: "interaction:commit",
       data: { action: "kbd:key:clear" }
     });
     items.push({
-      id: "kbd-casehint",
+      id: "kbdcasehint",
       type: "space",
       layout: "9,4,3,1",
       label: "{txt:msx-white-soft:" + caseLabel + "}"
     });
 
     items.push({
-      id: "kbd-bs",
+      id: "kbdbs",
       type: "button",
       layout: "0,5,2,1",
       label: "{ico:backspace}",
       key: "red|delete",
-      focus: focusId === "kbd-bs",
+      focus: focusId === "kbdbs",
       action: "interaction:commit",
       data: { action: "kbd:key:bs" }
     });
     items.push({
-      id: "kbd-space",
+      id: "kbdspace",
       type: "button",
       layout: "2,5,4,1",
       label: "{ico:space-bar} Пробел",
       key: "yellow|space",
-      focus: focusId === "kbd-space",
+      focus: focusId === "kbdspace",
       action: "interaction:commit",
       data: { action: "kbd:key:space" }
     });
     items.push({
-      id: "kbd-cancel",
+      id: "kbdcancel",
       type: "button",
       layout: "6,5,3,1",
       label: "Отмена",
-      focus: focusId === "kbd-cancel",
+      focus: focusId === "kbdcancel",
       action: "interaction:commit",
       data: { action: "kbd:key:cancel" }
     });
     items.push({
-      id: "kbd-ok",
+      id: "kbdok",
       type: "button",
       layout: "9,5,3,1",
       label: "Готово",
       key: "green|insert",
-      focus: focusId === "kbd-ok",
+      focus: focusId === "kbdok",
       action: "interaction:commit",
       data: { action: "kbd:key:ok" }
     });
@@ -337,7 +349,7 @@ MSXApp.keyboard = (function () {
       reuse: false,
       important: true,
       type: "pages",
-      flag: "msx-kbd",
+      flag: "msxkbd",
       refocus: 1,
       headline: state.title,
       extension: layoutLabel + " · " + caseLabel,
@@ -347,6 +359,7 @@ MSXApp.keyboard = (function () {
 
   return {
     LAYOUTS: LAYOUTS,
+    safeKeyId: safeKeyId,
     begin: begin,
     getState: getState,
     setFocusId: setFocusId,

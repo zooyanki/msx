@@ -31,6 +31,8 @@ loadScript("js/tmdb.js");
 loadScript("js/keyboard.js");
 loadScript("js/jackett.js");
 
+var trackerGuard = require("./tracker-guard");
+
 var util = sandbox.MSXApp.util;
 var tmdb = sandbox.MSXApp.tmdb;
 var keyboard = sandbox.MSXApp.keyboard;
@@ -139,7 +141,8 @@ test("keyboard typing keeps focus id and supports shift", function () {
   keyboard.begin({ field: "tmdbKey", title: "Key", value: "", secret: true });
   assert.strictEqual(keyboard.applyKey("char:a"), "edit");
   assert.strictEqual(keyboard.getState().value, "a");
-  assert.ok(keyboard.getState().focusId.indexOf("kbd-char-") === 0);
+  assert.strictEqual(keyboard.getState().focusId, keyboard.safeKeyId("a"));
+  assert.ok(/^[A-Za-z0-9_-]+$/.test(keyboard.getState().focusId));
   assert.strictEqual(keyboard.applyKey("shift"), "layout");
   assert.strictEqual(keyboard.applyKey("char:b"), "edit");
   assert.strictEqual(keyboard.getState().value, "aB");
@@ -154,6 +157,45 @@ test("keyboard typing keeps focus id and supports shift", function () {
   assert.strictEqual(keyboard.applyKey("ok"), "ok");
 });
 
+test("keyboard ids are alphanumeric for EN symbols, 123 and RU", function () {
+  var layouts = ["en", "num", "ru"];
+  var need = {
+    en: [":", "/", "@", "?", "=", "&"],
+    num: [":", "/"],
+    ru: ["а", "я", "ё"]
+  };
+  layouts.forEach(function (lay) {
+    keyboard.begin({ field: "tsUrl", title: "URL", value: "http://", layout: lay });
+    var content = keyboard.buildContent();
+    var ids = {};
+    var labels = {};
+    content.pages[0].items.forEach(function (it) {
+      assert.ok(it.id, "missing id");
+      assert.ok(/^[A-Za-z0-9_-]+$/.test(it.id), "invalid id " + it.id + " layout=" + lay);
+      ids[it.id] = true;
+      if (it.label && it.label.length <= 2) {
+        labels[it.label] = it.id;
+      }
+    });
+    need[lay].forEach(function (ch) {
+      var id = keyboard.safeKeyId(ch);
+      assert.ok(ids[id], "missing key " + ch + " id=" + id + " layout=" + lay);
+    });
+  });
+  /* http:// can be typed from EN URL keys */
+  keyboard.begin({ field: "tsUrl", title: "URL", value: "", layout: "en" });
+  "http://".split("").forEach(function (ch) {
+    assert.strictEqual(keyboard.applyKey("char:" + ch), "edit");
+    assert.strictEqual(keyboard.getState().focusId, keyboard.safeKeyId(ch));
+  });
+  assert.strictEqual(keyboard.getState().value, "http://");
+  /* RU letters append */
+  keyboard.begin({ field: "tmdbKey", title: "Key", value: "", layout: "ru" });
+  assert.strictEqual(keyboard.applyKey("char:п"), "edit");
+  assert.strictEqual(keyboard.getState().value, "п");
+  assert.strictEqual(keyboard.getState().focusId, "kbdu" + "п".charCodeAt(0));
+});
+
 test("jackett caps url", function () {
   var url = jackett.capsUrl("http://192.168.1.10:9117", "ABC");
   assert.ok(url.indexOf("/api/v2.0/indexers/all/results/torznab/api?") >= 0);
@@ -161,35 +203,88 @@ test("jackett caps url", function () {
   assert.ok(url.indexOf("t=caps") >= 0);
 });
 
-test("no tracker URLs hardcoded except Sintel test magnet", function () {
-  var dir = path.join(root, "js");
-  var banned = ["rutracker", "rutor", "kinozal", "nnm-club", "lostfilm", "torrents.ru"];
+test("tracker guard: allow only Sintel magnet trackers (incl. config.js)", function () {
   var allowed = sandbox.MSXApp.SINTEL_MAGNET_ALLOWED_TRACKERS || [];
-  var announceRe = /(?:udp|http|https|wss):\/\/([a-z0-9._-]+)(?::\d+)?\/announce/gi;
-  var trRe = /[?&]tr=([^&]+)/gi;
-  fs.readdirSync(dir).forEach(function (f) {
-    if (!/\.js$/.test(f)) return;
-    var text = fs.readFileSync(path.join(dir, f), "utf8");
-    var lower = text.toLowerCase();
-    banned.forEach(function (b) {
-      assert.ok(lower.indexOf(b) < 0, f + " contains " + b);
-    });
-    if (f === "config.js") {
-      allowed.forEach(function (host) {
-        assert.ok(lower.indexOf(host.toLowerCase()) >= 0, "Sintel magnet missing " + host);
-      });
+  var magnet = sandbox.MSXApp.SINTEL_MAGNET || "";
+  /* Split tokens so this test file is not itself a banned hit. */
+  var banned = ["rutr" + "acker", "rut" + "or", "kino" + "zal", "nnm-" + "club", "lost" + "film", "torrents" + ".ru"];
+  var files = trackerGuard.listSourceFiles(root, fs, path);
+  var configPath = path.join(root, "js", "config.js");
+  var configText = fs.readFileSync(configPath, "utf8");
+  var scan;
+
+  assert.ok(magnet.indexOf("magnet:?") === 0, "Sintel magnet missing");
+  allowed.forEach(function (host) {
+    assert.ok(magnet.toLowerCase().indexOf(host.toLowerCase()) >= 0, "magnet missing " + host);
+  });
+
+  /* config.js must be scanned (not excluded) and must pass with allowlist */
+  assert.ok(configText.indexOf(magnet) >= 0, "config.js must contain contiguous Sintel magnet");
+  scan = trackerGuard.scanSource(configText, { allowedHosts: allowed, magnetBlob: magnet });
+  assert.ok(scan.ok, "config.js tracker hits: " + JSON.stringify(scan.hits));
+
+  files.forEach(function (full) {
+    var rel = path.relative(root, full).replace(/\\/g, "/");
+    var text;
+    var lower;
+    var result;
+    /* Skip test fixtures that intentionally embed bad tracker URLs. */
+    if (rel.indexOf("test/") === 0) {
       return;
     }
-    var m;
-    announceRe.lastIndex = 0;
-    while ((m = announceRe.exec(text))) {
-      assert.fail(f + " has tracker announce host " + m[1]);
-    }
-    trRe.lastIndex = 0;
-    while ((m = trRe.exec(text))) {
-      assert.fail(f + " has magnet tr= tracker param");
-    }
+    text = fs.readFileSync(full, "utf8");
+    lower = text.toLowerCase();
+    result = trackerGuard.scanSource(text, { allowedHosts: allowed, magnetBlob: magnet });
+    banned.forEach(function (b) {
+      assert.ok(lower.indexOf(b) < 0, rel + " contains banned name " + b);
+    });
+    assert.ok(result.ok, rel + " tracker hits: " + JSON.stringify(result.hits));
   });
+});
+
+test("tracker guard catches udp/http announce/tr%3D and extra magnet tracker", function () {
+  var allowed = sandbox.MSXApp.SINTEL_MAGNET_ALLOWED_TRACKERS || [];
+  var magnet = sandbox.MSXApp.SINTEL_MAGNET || "";
+  var cases;
+  var extra;
+  var r;
+
+  cases = [
+    { text: 'var x = "udp://tracker.evil.test:6969/announce";', via: "udp" },
+    { text: 'fetch("http://open.tracker.example/announce");', via: "http announce" },
+    { text: 'https://tracker.example.com:443/announce?info_hash=1', via: "https tracker" },
+    { text: 'magnet:?xt=urn:btih:abc&tr=udp%3A%2F%2Fbad.tracker.test%3A80', via: "tr%3D" },
+    { text: 'wss://tracker.openwebtorrent.com/announce', via: "wss" }
+  ];
+  cases.forEach(function (c) {
+    r = trackerGuard.scanSource(c.text, { allowedHosts: allowed, magnetBlob: magnet });
+    assert.ok(!r.ok, "expected fail for " + c.via + " got " + JSON.stringify(r));
+  });
+
+  /* Exactly the allowed Sintel magnet must pass */
+  r = trackerGuard.scanSource('var M = "' + magnet + '";', {
+    allowedHosts: allowed,
+    magnetBlob: magnet
+  });
+  assert.ok(r.ok, "allowed magnet should pass: " + JSON.stringify(r.hits));
+
+  /* A 5th tracker inside an otherwise identical magnet must fail */
+  extra = magnet + "&tr=udp%3A%2F%2Fextra.tracker.invalid%3A6969";
+  r = trackerGuard.scanSource('var M = "' + extra + '";', {
+    allowedHosts: allowed,
+    magnetBlob: magnet
+  });
+  assert.ok(!r.ok, "5th tracker must fail");
+  assert.ok(r.hits.some(function (h) {
+    return h.host.indexOf("extra.tracker.invalid") >= 0;
+  }), "expected extra.tracker.invalid in hits: " + JSON.stringify(r.hits));
+
+  /* Same 5th tracker also fails when the scanned blob is the extended magnet */
+  r = trackerGuard.scanSource(extra, {
+    allowedHosts: allowed,
+    magnetBlob: extra
+  });
+  assert.ok(!r.ok, "extended magnet blob must still fail for non-allowlisted host");
 });
 
 test("welcome text uses explicit line breaks", function () {

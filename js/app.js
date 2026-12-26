@@ -93,23 +93,22 @@
     var st = kbd.getState();
     var saved;
     var cfg;
+    var previousKey;
     if (action === "cancel") {
       TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
       return;
     }
     if (action === "ok") {
-      saved = settings.setField(st.field, st.value);
-      if (!saved || !saved.ok) {
-        warn((saved && saved.error) || "Некорректное значение");
-        showContent(kbd.buildContent());
-        return;
-      }
       if (st.field === "tmdbKey") {
+        previousKey = settings.getAll().tmdbKey;
         if (!st.value) {
+          settings.setField("tmdbKey", "");
           notify("Ключ очищен");
           TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
           return;
         }
+        /* Temporarily set so validate URL uses the new key. */
+        settings.setField("tmdbKey", st.value);
         cfg = settings.getAll();
         notify("Проверяю ключ TMDB…");
         net.get(tmdb.buildValidateUrl(cfg), function (raw) {
@@ -120,7 +119,7 @@
             data = null;
           }
           if (data && (data.status_code === 7 || data.status_code === 401)) {
-            settings.setField("tmdbKey", "");
+            settings.setField("tmdbKey", previousKey || "");
             warn("Неверный ключ TMDB");
             showContent(kbd.buildContent());
             return;
@@ -128,14 +127,22 @@
           notify("Ключ TMDB сохранён");
           TVXInteractionPlugin.executeAction("menu:request:interaction:init");
         }, function (hint, raw) {
-          settings.setField("tmdbKey", "");
           if (raw && String(raw).indexOf("401") >= 0) {
+            settings.setField("tmdbKey", previousKey || "");
             warn("Неверный ключ TMDB");
-          } else {
-            warn("Не удалось проверить ключ: " + u.truncate(hint, 120));
+            showContent(kbd.buildContent());
+            return;
           }
-          showContent(kbd.buildContent());
+          /* Network/timeout: keep the newly entered key; never wipe on unverifiable check. */
+          warn("не удалось проверить — ключ сохранён без проверки (сеть/таймаут, не 401)");
+          TVXInteractionPlugin.executeAction("content:request:interaction:" + editReturn);
         }, 10000);
+        return;
+      }
+      saved = settings.setField(st.field, st.value);
+      if (!saved || !saved.ok) {
+        warn((saved && saved.error) || "Некорректное значение");
+        showContent(kbd.buildContent());
         return;
       }
       notify("Сохранено");
@@ -558,6 +565,117 @@
     });
   }
 
+  function findSample(id) {
+    var list = MSXApp.TEST_VIDEOS || [];
+    var i;
+    for (i = 0; i < list.length; i++) {
+      if (list[i].id === id) {
+        return list[i];
+      }
+    }
+    return null;
+  }
+
+  function canPlaySample(sample) {
+    var video;
+    var types;
+    var i;
+    var res;
+    if (typeof document === "undefined" || !document.createElement) {
+      return { ok: true, reason: "" };
+    }
+    try {
+      video = document.createElement("video");
+    } catch (e0) {
+      return { ok: true, reason: "" };
+    }
+    if (sample.id === "bbb-h265" || /h265|hevc/i.test(sample.url + sample.label)) {
+      types = [
+        "video/mp4; codecs=\"hvc1.1.6.L93.B0\"",
+        "video/mp4; codecs=\"hev1.1.6.L93.B0\""
+      ];
+    } else if (/\.webm(\?|$)/i.test(sample.url)) {
+      types = ["video/webm; codecs=\"vp9\"", "video/webm; codecs=\"vp8\"", "video/webm"];
+    } else if (/\.mkv(\?|$)/i.test(sample.url)) {
+      types = ["video/x-matroska", "video/mp4"];
+    } else {
+      types = ["video/mp4; codecs=\"avc1.42E01E, mp4a.40.2\"", "video/mp4"];
+    }
+    for (i = 0; i < types.length; i++) {
+      res = video.canPlayType(types[i]);
+      if (res === "probably" || res === "maybe") {
+        return { ok: true, reason: res };
+      }
+    }
+    return { ok: false, reason: "canPlayType-empty" };
+  }
+
+  function playCodecSample(id) {
+    var sample = findSample(id);
+    var support;
+    var video;
+    var finished;
+    var timer;
+    if (!sample) {
+      warn("Тестовый ролик не найден");
+      return;
+    }
+    support = canPlaySample(sample);
+    if (!support.ok) {
+      warn("Кодек/контейнер не поддерживается этим устройством (canPlayType пустой). " +
+        "Сообщение MSX «source is not supported» — про кодек, не про сеть. " +
+        sample.title + " · " + sample.label);
+      return;
+    }
+    /* Soft network/codec probe before handing off to MSX player. */
+    if (typeof document === "undefined" || !document.createElement) {
+      TVXInteractionPlugin.executeAction("video:" + sample.url);
+      return;
+    }
+    finished = false;
+    try {
+      video = document.createElement("video");
+      video.preload = "metadata";
+      video.muted = true;
+      timer = setTimeout(function () {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        warn("Таймаут загрузки теста. Возможна сетевая ошибка (не кодек).");
+      }, 8000);
+      video.onloadedmetadata = function () {
+        if (finished) {
+          return;
+        }
+        finished = true;
+        clearTimeout(timer);
+        TVXInteractionPlugin.executeAction("video:" + sample.url);
+      };
+      video.onerror = function () {
+        var code;
+        if (finished) {
+          return;
+        }
+        finished = true;
+        clearTimeout(timer);
+        code = video.error ? video.error.code : 0;
+        /* MEDIA_ERR_SRC_NOT_SUPPORTED = 4, MEDIA_ERR_NETWORK = 2 */
+        if (code === 4) {
+          warn("Кодек/контейнер не поддерживается (MEDIA_ERR_SRC_NOT_SUPPORTED). " +
+            "Это не сеть. " + sample.label);
+        } else if (code === 2) {
+          warn("Сетевая ошибка при загрузке ролика (MEDIA_ERR_NETWORK). Источник или CORS, не кодек.");
+        } else {
+          warn("Не удалось открыть ролик (код " + code + "). Проверьте сеть; если источник OK — возможно, кодек.");
+        }
+      };
+      video.src = sample.url;
+    } catch (e1) {
+      TVXInteractionPlugin.executeAction("video:" + sample.url);
+    }
+  }
+
   function MoviesHandler() {
     this.init = function () {
       TVXInteractionPlugin.debug("MSX Movies init " + MSXApp.VERSION);
@@ -579,14 +697,20 @@
         return;
       }
       var action = data.data.action;
+      var key;
+      var result;
       if (action.indexOf("kbd:key:") === 0) {
-        var key = action.substring(8);
-        var result = kbd.applyKey(key);
+        key = action.substring(8);
+        result = kbd.applyKey(key);
         if (result === "ok" || result === "cancel") {
           finishKeyboard(result);
         } else {
           finishKeyboard("edit");
         }
+        return;
+      }
+      if (action.indexOf("diag:play:") === 0) {
+        playCodecSample(action.substring(10));
         return;
       }
       if (action.indexOf("settings:") === 0) {

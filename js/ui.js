@@ -508,7 +508,8 @@ MSXApp.ui = (function () {
         action: (probe && !probe.ok)
           ? ("info:Источник недоступен (" + (probe.error || probe.status || "?") +
             "). Это не ошибка кодека — ролик не скачался.")
-          : ("video:" + v.url),
+          : "interaction:commit",
+        data: (probe && !probe.ok) ? undefined : { action: "diag:play:" + v.id },
         playerLabel: v.title + " · " + v.label
       });
     }

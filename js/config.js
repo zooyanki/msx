@@ -74,14 +74,9 @@ MSXApp.TEST_VIDEOS = [
  * freely licensed test film so peers can be found without Jackett. Do NOT
  * add other tracker announce URLs elsewhere in the app.
  */
+/* Single contiguous literal so the tracker guard can allowlist only this magnet. */
 MSXApp.SINTEL_MAGNET =
-  "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10" +
-  "&dn=Sintel" +
-  "&tr=udp%3A%2F%2Fexplodie.org%3A6969" +
-  "&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969" +
-  "&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337" +
-  "&tr=wss%3A%2F%2Ftracker.openwebtorrent.com" +
-  "&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel-1024-surround.mp4";
+  "magnet:?xt=urn:btih:08ada5a7a6183aae1e09d831df6748d566095a10&dn=Sintel&tr=udp%3A%2F%2Fexplodie.org%3A6969&tr=udp%3A%2F%2Ftracker.coppersurfer.tk%3A6969&tr=udp%3A%2F%2Ftracker.opentrackr.org%3A1337&tr=wss%3A%2F%2Ftracker.openwebtorrent.com&ws=https%3A%2F%2Fwebtorrent.io%2Ftorrents%2Fsintel-1024-surround.mp4";
 
 MSXApp.SINTEL_MAGNET_ALLOWED_TRACKERS = [
   "explodie.org",
